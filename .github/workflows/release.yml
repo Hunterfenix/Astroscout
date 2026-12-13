@@ -1,6 +1,9 @@
-# Release firmata: si avvia creando un tag "v*" (es. v1.0.0).
-# Compila in modalità release (R8), firma con il keystore salvato nei secret del repo,
-# verifica la firma e pubblica l'APK come GitHub Release.
+# Release firmata, pubblicata automaticamente quando cambia la versione dell'app.
+#
+# Si avvia a ogni push che tocca app/build.gradle.kts (o questo file) sul branch di lavoro o su
+# main, oppure a mano (workflow_dispatch). Legge versionName, e se la Release "v<versione>" non
+# esiste ancora: test → build release (R8) → firma → verifica firma → Release con l'APK.
+# Se la Release esiste già non fa nulla: per pubblicarne una nuova basta alzare versionName.
 #
 # Secret facoltativi (Settings → Secrets and variables → Actions). Se mancano, l'APK viene
 # firmato con una chiave temporanea generata nel job:
@@ -10,7 +13,9 @@ name: Release APK
 
 on:
   push:
-    tags: ['v*']
+    branches: ['claude/astroscout-android-app-xxkvnv', 'main']
+    paths: ['app/build.gradle.kts', '.github/workflows/release.yml']
+  workflow_dispatch:
 
 permissions:
   contents: write   # necessario per creare la Release e caricare l'APK
@@ -22,14 +27,33 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v5
+      - name: Versione da pubblicare
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          TAG="v$V"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG già pubblicata: niente da fare."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.v.outputs.skip == 'false'
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - if: steps.v.outputs.skip == 'false'
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Keystore (secret del repo, oppure chiave temporanea)
+        if: steps.v.outputs.skip == 'false'
         env:
           KS: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           PW: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -59,12 +83,15 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Unit test
+        if: steps.v.outputs.skip == 'false'
         run: ./gradlew --no-daemon :app:testReleaseUnitTest
 
       - name: Build APK release firmato
+        if: steps.v.outputs.skip == 'false'
         run: ./gradlew --no-daemon :app:assembleRelease
 
       - name: Verifica firma
+        if: steps.v.outputs.skip == 'false'
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           if [ ! -f "$APK" ]; then
@@ -74,9 +101,10 @@ jobs:
           fi
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" verify --print-certs "$APK"
-          cp "$APK" "AstroScout-${GITHUB_REF_NAME}.apk"
+          cp "$APK" "AstroScout-${TAG}.apk"
 
       - name: Pubblica la Release
+        if: steps.v.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -85,16 +113,16 @@ jobs:
             printf '%s\n\n' "> ⚠️ Firmata con una chiave temporanea: per installare una versione futura bisognerà disinstallare questa (i preferiti salvati sul telefono andranno persi)." > "$NOTES"
           fi
           cat .github/release-notes.md >> "$NOTES"
-          gh release create "$GITHUB_REF_NAME" "AstroScout-${GITHUB_REF_NAME}.apk" \
+          gh release create "$TAG" "AstroScout-${TAG}.apk" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "AstroScout ${GITHUB_REF_NAME}" \
+            --title "AstroScout ${TAG}" --target "$GITHUB_SHA" \
             --notes-file "$NOTES"
 
       # Mapping R8: serve per decifrare gli stack trace offuscati di un eventuale crash.
       - name: Mapping R8
-        if: always()
+        if: always() && steps.v.outputs.skip == 'false'
         uses: actions/upload-artifact@v4
         with:
-          name: r8-mapping-${{ github.ref_name }}
+          name: r8-mapping-${{ steps.v.outputs.tag }}
           path: app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore
