@@ -2,7 +2,8 @@
 # Compila in modalità release (R8), firma con il keystore salvato nei secret del repo,
 # verifica la firma e pubblica l'APK come GitHub Release.
 #
-# Secret richiesti (Settings → Secrets and variables → Actions):
+# Secret facoltativi (Settings → Secrets and variables → Actions). Se mancano, l'APK viene
+# firmato con una chiave temporanea generata nel job:
 #   RELEASE_KEYSTORE_BASE64   keystore PKCS12 codificato in base64
 #   RELEASE_KEYSTORE_PASSWORD password del keystore (uguale per la chiave, alias "astroscout")
 name: Release APK
@@ -28,27 +29,39 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Keystore dai secret
+      - name: Keystore (secret del repo, oppure chiave temporanea)
         env:
           KS: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           PW: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$KS" ] || [ -z "$PW" ]; then
-            echo "::error::Mancano i secret RELEASE_KEYSTORE_BASE64 e/o RELEASE_KEYSTORE_PASSWORD"
-            exit 1
+          JKS="$RUNNER_TEMP/release.jks"
+          if [ -n "$KS" ] && [ -n "$PW" ]; then
+            # Chiave permanente: gli aggiornamenti si installano sopra la versione precedente.
+            echo "$KS" | base64 -d > "$JKS"
+            echo "TEMP_KEY=0" >> "$GITHUB_ENV"
+          else
+            # Nessun secret: chiave usa-e-getta generata qui e distrutta a fine job.
+            # L'APK è installabile, ma ogni release futura avrà una firma diversa
+            # (per aggiornare bisognerà disinstallare la versione precedente).
+            PW=$(openssl rand -hex 16)
+            echo "::add-mask::$PW"
+            keytool -genkeypair -keystore "$JKS" -storetype PKCS12 -alias astroscout \
+              -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AstroScout" \
+              -storepass "$PW" -keypass "$PW"
+            echo "TEMP_KEY=1" >> "$GITHUB_ENV"
+            echo "::warning::Release firmata con chiave temporanea (nessun secret configurato)"
           fi
-          # Il keystore vive solo nella cartella temporanea del runner, mai nel repo.
-          echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "ASTRO_RELEASE_STOREFILE=$JKS"
+            echo "ASTRO_RELEASE_STOREPASSWORD=$PW"
+            echo "ASTRO_RELEASE_KEYPASSWORD=$PW"
+            echo "ASTRO_RELEASE_KEYALIAS=astroscout"
+          } >> "$GITHUB_ENV"
 
       - name: Unit test
         run: ./gradlew --no-daemon :app:testReleaseUnitTest
 
       - name: Build APK release firmato
-        env:
-          ASTRO_RELEASE_STOREFILE: ${{ runner.temp }}/release.jks
-          ASTRO_RELEASE_STOREPASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          ASTRO_RELEASE_KEYALIAS: astroscout
-          ASTRO_RELEASE_KEYPASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: ./gradlew --no-daemon :app:assembleRelease
 
       - name: Verifica firma
@@ -67,10 +80,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES="$RUNNER_TEMP/notes.md"
+          if [ "$TEMP_KEY" = "1" ]; then
+            printf '%s\n\n' "> ⚠️ Firmata con una chiave temporanea: per installare una versione futura bisognerà disinstallare questa (i preferiti salvati sul telefono andranno persi)." > "$NOTES"
+          fi
+          cat .github/release-notes.md >> "$NOTES"
           gh release create "$GITHUB_REF_NAME" "AstroScout-${GITHUB_REF_NAME}.apk" \
             --repo "$GITHUB_REPOSITORY" \
             --title "AstroScout ${GITHUB_REF_NAME}" \
-            --notes-file .github/release-notes.md
+            --notes-file "$NOTES"
 
       # Mapping R8: serve per decifrare gli stack trace offuscati di un eventuale crash.
       - name: Mapping R8
