@@ -33,8 +33,8 @@ android {
         applicationId = "com.astroscout"
         minSdk = 26 // java.time nativo senza desugaring
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -46,8 +46,23 @@ android {
         buildConfigField("String", "DARKSKY_API_KEY", cfg("darksky.apiKey", "").asBuildConfigString())
         buildConfigField("boolean", "DARKSKY_USE_SIMULATED", cfg("darksky.useSimulated", "false").toBoolean().toString())
         buildConfigField("String", "SEVENTIMER_BASE_URL", cfg("seventimer.baseUrl", "https://www.7timer.info/").asBuildConfigString())
-        buildConfigField("String", "HTTP_USER_AGENT", cfg("http.userAgent", "AstroScout/0.1 (Android)").asBuildConfigString())
+        buildConfigField("String", "HTTP_USER_AGENT", cfg("http.userAgent", "AstroScout/1.0 (Android)").asBuildConfigString())
         buildConfigField("String", "MAP_TILE_URL", cfg("map.tileUrl", "https://tile.openstreetmap.org/{z}/{x}/{y}.png").asBuildConfigString())
+    }
+
+    // Firma release: percorso e password del keystore da local.properties (mai nel VCS) o da
+    // variabili d'ambiente ASTRO_RELEASE_* in CI. Senza configurazione la release resta non firmata
+    // e si firma con il wizard di Android Studio (Build → Generate Signed App Bundle / APK).
+    val releaseStoreFile = cfg("release.storeFile", "")
+    signingConfigs {
+        if (releaseStoreFile.isNotBlank()) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = cfg("release.storePassword", "")
+                keyAlias = cfg("release.keyAlias", "")
+                keyPassword = cfg("release.keyPassword", "")
+            }
+        }
     }
 
     buildTypes {
@@ -55,6 +70,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 

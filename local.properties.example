@@ -35,3 +35,11 @@ http.userAgent=AstroScout/0.1 (Android)
 # I tile OSM ufficiali non sono pensati per traffico intenso da app: in produzione
 # usa un provider (MapTiler, Stadia, server proprio...) e aggiorna qui l'URL.
 map.tileUrl=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+
+# --- Firma della release (facoltativo) -----------------------------------------------------
+# Dopo aver creato il keystore con il wizard di Android Studio, compila questi valori per
+# firmare automaticamente ogni build release. Percorso relativo alla cartella app/ o assoluto.
+# release.storeFile=/home/tuo-utente/keystores/astroscout.jks
+# release.storePassword=
+# release.keyAlias=astroscout
+# release.keyPassword=

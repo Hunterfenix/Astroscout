@@ -15,3 +15,8 @@
 # tools/build_sky_tiles.py
 .venv/
 sky-tiles/
+
+# Firma release: il keystore NON va mai committato
+*.jks
+*.keystore
+/app/release/
